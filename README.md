@@ -1,64 +1,99 @@
 # URL Shortening Service
 
-A simple, asynchronous URL shortening service built with FastAPI.
+A simple, asynchronous URL shortening service built with FastAPI with PostgreSQL database support.
 
 ## Features
 
 - ✅ Create shortened URLs via REST API
 - ✅ Redirect to original URLs using short identifiers
+- ✅ PostgreSQL database for persistent storage
 - ✅ Asynchronous implementation for better performance
 - ✅ URL validation using Pydantic
 - ✅ Clean, extensible architecture
 - ✅ Proper HTTP status codes (201, 307, 404)
+- ✅ Configuration via environment variables
+- ✅ Docker support with docker-compose
 - ✅ Error handling for edge cases
 
 ## Requirements
 
 - Python 3.10 or higher
+- PostgreSQL 12+ (or use Docker)
 - pip (Python package manager)
 
-## Installation
+## Quick Start with Docker (Recommended)
 
-1. **Clone the repository:**
-   ```bash
-   git clone <repository-url>
-   cd AVB_DEV_test
-   ```
-
-2. **Create a virtual environment (recommended):**
-   ```bash
-   python -m venv venv
-   ```
-
-3. **Activate the virtual environment:**
-   
-   On Windows:
-   ```bash
-   venv\Scripts\activate
-   ```
-   
-   On macOS/Linux:
-   ```bash
-   source venv/bin/activate
-   ```
-
-4. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-## Running the Service
-
-Start the FastAPI server using uvicorn:
+The easiest way to run the service is using Docker Compose:
 
 ```bash
-uvicorn app.main:app --reload
+# Clone the repository
+git clone <repository-url>
+cd AVB_DEV_test
+
+# Start the services (PostgreSQL + FastAPI)
+docker-compose up -d
+
+# Check logs
+docker-compose logs -f web
+
+# Stop the services
+docker-compose down
 ```
 
 The service will be available at:
 - **API**: http://localhost:8000
 - **Interactive API Documentation (Swagger UI)**: http://localhost:8000/docs
 - **Alternative API Documentation (ReDoc)**: http://localhost:8000/redoc
+
+## Manual Installation
+
+### 1. Setup PostgreSQL Database
+
+Create a PostgreSQL database:
+
+```bash
+# Using PostgreSQL client
+createdb urlshortener
+
+# Or using psql
+psql -U postgres
+CREATE DATABASE urlshortener;
+```
+
+### 2. Install Dependencies
+
+```bash
+# Create a virtual environment (recommended)
+python -m venv venv
+
+# Activate the virtual environment
+# On Windows:
+venv\Scripts\activate
+# On macOS/Linux:
+source venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+```
+
+### 3. Configure Environment Variables
+
+Create a `.env` file in the project root (optional, defaults are provided):
+
+```env
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/urlshortener
+SHORT_ID_LENGTH=6
+APP_TITLE=URL Shortening Service
+APP_VERSION=1.0.0
+```
+
+### 4. Run the Service
+
+```bash
+uvicorn app.main:app --reload
+```
+
+The service will automatically create the required database tables on startup.
 
 ## API Endpoints
 
@@ -113,10 +148,14 @@ AVB_DEV_test/
 ├── app/
 │   ├── __init__.py
 │   ├── main.py          # FastAPI application and route handlers
-│   ├── models.py        # Data models
-│   ├── schemas.py       # Pydantic schemas for validation
+│   ├── config.py        # Configuration using pydantic-settings
+│   ├── database.py      # Database connection and session management
+│   ├── models.py        # SQLAlchemy and Pydantic models
+│   ├── schemas.py       # Pydantic schemas for request/response validation
 │   └── services.py      # Business logic and URL shortening service
 ├── requirements.txt     # Python dependencies
+├── Dockerfile           # Docker image configuration
+├── docker-compose.yml   # Docker Compose configuration
 ├── README.md           # This file
 └── .gitignore          # Git ignore rules
 ```
@@ -124,24 +163,47 @@ AVB_DEV_test/
 ## Architecture Decisions
 
 ### Storage
-- **Current**: In-memory dictionary storage (for simplicity and easy testing)
-- **Extensibility**: The `URLShortenerService` class can be easily extended to use a database (PostgreSQL, MongoDB, Redis, etc.) by replacing the `_storage` dictionary with database operations
+- **PostgreSQL Database**: Persistent storage using SQLAlchemy async
+- **Models**: SQLAlchemy ORM models with Pydantic models for serialization
+- **Migrations**: Tables are automatically created on startup (for production, use Alembic)
 
 ### Short ID Generation
 - Uses cryptographically secure random generation (`secrets.token_bytes`)
 - Base62 encoding (0-9, a-z, A-Z) for URL-friendly identifiers
-- Configurable length (default: 6 characters)
-- Collision detection ensures uniqueness
+- Configurable length via `SHORT_ID_LENGTH` environment variable (default: 6)
+- Collision detection ensures uniqueness (up to 100 attempts)
 
 ### Error Handling
 - Proper HTTP status codes (201, 307, 404, 500)
 - Descriptive error messages
 - Pydantic validation for URL format
-- Exception handling for unexpected errors
+- No generic exception catching - FastAPI handles validation errors automatically
+- Database errors are propagated properly
+
+### Configuration
+- Uses `pydantic-settings` for configuration management
+- Settings loaded from environment variables with sensible defaults
+- Supports `.env` file for local development
 
 ### Async Implementation
 - All endpoints use `async/await` for better performance
-- Service methods are async-ready for future database integration
+- Async SQLAlchemy for non-blocking database operations
+- FastAPI dependency injection for database sessions
+
+### Docker
+- Multi-container setup with docker-compose
+- PostgreSQL service with health checks
+- Volume persistence for database data
+- Hot-reload enabled for development
+
+## Environment Variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `DATABASE_URL` | PostgreSQL connection string | `postgresql+asyncpg://postgres:postgres@localhost:5432/urlshortener` |
+| `SHORT_ID_LENGTH` | Length of generated short IDs | `6` |
+| `APP_TITLE` | Application title | `URL Shortening Service` |
+| `APP_VERSION` | Application version | `1.0.0` |
 
 ## Testing
 
@@ -159,19 +221,52 @@ You can test the API using the interactive Swagger UI at http://localhost:8000/d
    curl -L "http://localhost:8000/<short_id>"
    ```
 
-## Future Enhancements
+## Docker Commands
 
-Potential improvements for production use:
+```bash
+# Build and start services
+docker-compose up -d
 
-- [ ] Database persistence (PostgreSQL, MongoDB, or Redis)
+# View logs
+docker-compose logs -f
+
+# Stop services
+docker-compose down
+
+# Stop and remove volumes (clears database)
+docker-compose down -v
+
+# Rebuild after code changes
+docker-compose up -d --build
+```
+
+## Development
+
+For local development without Docker:
+
+1. Start PostgreSQL locally
+2. Set `DATABASE_URL` environment variable
+3. Run `uvicorn app.main:app --reload`
+
+The application will automatically create database tables on startup.
+
+## Production Considerations
+
+For production deployment, consider:
+
+- [ ] Database migrations using Alembic
+- [ ] Connection pooling configuration
+- [ ] Environment-specific configuration files
+- [ ] Logging configuration
+- [ ] Health check endpoints
+- [ ] Rate limiting
+- [ ] Caching layer (Redis) for frequently accessed URLs
+- [ ] Monitoring and metrics
+- [ ] SSL/TLS termination
 - [ ] URL expiration/TTL support
 - [ ] Analytics (click tracking, timestamps)
 - [ ] Custom short IDs
-- [ ] Rate limiting
 - [ ] Authentication/authorization
-- [ ] Bulk URL shortening
-- [ ] URL preview/metadata
-- [ ] QR code generation
 
 ## License
 

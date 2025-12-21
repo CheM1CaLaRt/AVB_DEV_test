@@ -1,14 +1,30 @@
 """FastAPI application for URL shortening service."""
 
-from fastapi import FastAPI, HTTPException, status
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException, status, Depends
 from fastapi.responses import RedirectResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.schemas import URLRequest, URLResponse
 from app.services import url_shortener
+from app.config import settings
+from app.database import init_db, close_db, get_db_session
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager for startup and shutdown events."""
+    # Startup
+    await init_db()
+    yield
+    # Shutdown
+    await close_db()
+
 
 app = FastAPI(
-    title="URL Shortening Service",
+    title=settings.app_title,
     description="A simple URL shortening service built with FastAPI",
-    version="1.0.0"
+    version=settings.app_version,
+    lifespan=lifespan
 )
 
 
@@ -16,8 +32,8 @@ app = FastAPI(
 async def root():
     """Root endpoint with API information."""
     return {
-        "message": "URL Shortening Service",
-        "version": "1.0.0",
+        "message": settings.app_title,
+        "version": settings.app_version,
         "endpoints": {
             "POST /": "Create a shortened URL",
             "GET /{short_id}": "Redirect to original URL"
@@ -26,7 +42,10 @@ async def root():
 
 
 @app.post("/", response_model=URLResponse, status_code=status.HTTP_201_CREATED)
-async def create_short_url(request: URLRequest) -> URLResponse:
+async def create_short_url(
+    request: URLRequest,
+    session: AsyncSession = Depends(get_db_session)
+) -> URLResponse:
     """
     Create a shortened URL.
     
@@ -35,30 +54,29 @@ async def create_short_url(request: URLRequest) -> URLResponse:
     
     Args:
         request: URLRequest containing the URL to shorten
+        session: Database session dependency
         
     Returns:
         URLResponse with the generated short_id
         
     Raises:
-        HTTPException: If URL validation fails or creation fails
+        HTTPException: If creation fails (e.g., unable to generate unique ID)
     """
-    try:
-        shortened_url = await url_shortener.create_short_url(request.url)
-        return URLResponse(short_id=shortened_url.short_id)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to create shortened URL: {str(e)}"
-        )
+    shortened_url = await url_shortener.create_short_url(request.url, session)
+    return URLResponse(short_id=shortened_url.short_id)
 
 
 @app.get("/{short_id}")
-async def redirect_to_url(short_id: str) -> RedirectResponse:
+async def redirect_to_url(
+    short_id: str,
+    session: AsyncSession = Depends(get_db_session)
+) -> RedirectResponse:
     """
     Redirect to the original URL using the short identifier.
     
     Args:
         short_id: The shortened identifier
+        session: Database session dependency
         
     Returns:
         RedirectResponse with 307 status code and Location header
@@ -66,7 +84,7 @@ async def redirect_to_url(short_id: str) -> RedirectResponse:
     Raises:
         HTTPException: 404 if the short_id does not exist
     """
-    original_url = await url_shortener.get_original_url(short_id)
+    original_url = await url_shortener.get_original_url(short_id, session)
     
     if original_url is None:
         raise HTTPException(
